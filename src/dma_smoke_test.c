@@ -302,46 +302,40 @@ static int smoke_test_acp(void)
     xil_printf("\r\n[SMOKE] --- ACP loopback test (N=%u, %lu bytes) ---\r\n",
                (unsigned)SMOKE_N, (unsigned long)SMOKE_BYTES);
 
-    /* Step 1: Fill source — data is dirty in L1/L2, not yet in DDR */
+
+
+    // Step 1. Set DDR to a sentinel (0.0f), flush so DDR definitely has 0.0f
+    buf_fill(SMOKE_SRC, SMOKE_N * SMOKE_N, 0.0f);
+    Xil_DCacheFlushRange((UINTPTR)SMOKE_SRC_BASE, SMOKE_BYTES); // to make sure DDR does not have 1.0f from previous run
+
+    /* Step 2: Fill source — data is dirty in L1/L2, not yet in DDR */
     buf_fill(SMOKE_SRC, SMOKE_N * SMOKE_N, 1.0f);
-    buf_clear(SMOKE_DST, SMOKE_N * SMOKE_N);
+    buf_clear(SMOKE_DST, SMOKE_N * SMOKE_N); // cache DST has 0s now
     xil_printf("[SMOKE] SRC filled, DST cleared\r\n");
 
-    /* Flush DST zeros to DDR — prevents cache writeback from
+
+    /* Step 3: Flush DST zeros to DDR — prevents cache writeback from
      * overwriting DMA result after S2MM writes to DDR via HP0 */
     Xil_DCacheFlushRange((UINTPTR)SMOKE_DST_BASE, SMOKE_BYTES);
 
-    /* ── Snooping verification ───────────────────────────────────────────
-     * Goal: prove SRC DDR has stale values while SRC cache has fresh 1.0f.
-     * If DMA still passes after this, SCU must be snooping cache.
-     *
-     * Step A: Read what DDR currently holds for SRC (bypass cache)      */
-    Xil_DCacheInvalidateRange((UINTPTR)SMOKE_SRC_BASE, SMOKE_BYTES);
-    volatile float *src_ptr = (volatile float *)SMOKE_SRC_BASE;
-    float ddr_val = src_ptr[0];   /* cache miss → fetches from DDR */
-    xil_printf("[VERIFY] SRC[0] from DDR   = 0x%08lX\r\n",
-               (unsigned long)*(uint32_t*)&ddr_val);
-    /* Expected: NOT 0x3F800000 (1.0f) — DDR is stale               */
 
-    /* Step B: Re-fill SRC into cache — DDR still has stale value    */
+    volatile float *src_ptr = (volatile float *)SMOKE_SRC_BASE;
+
+    /* Step 4: Fill SRC into cache — DDR still has stale value    */
     buf_fill(SMOKE_SRC, SMOKE_N * SMOKE_N, 1.0f);
     float cache_val = src_ptr[0]; /* cache hit → gets fresh 1.0f   */
     xil_printf("[VERIFY] SRC[0] from cache = 0x%08lX\r\n",
-               (unsigned long)*(uint32_t*)&cache_val);
-    /* Expected: 0x3F800000 (1.0f) — cache has fresh value           */
+                (unsigned long)*(uint32_t*)&cache_val);
+     /* Expected: 0x3F800000 (1.0f) — cache has fresh value           */
 
-    xil_printf("[VERIFY] If DDR != 1.0f but test passes → SCU snooping confirmed\r\n");
-    xil_printf("[VERIFY] If DDR == 1.0f → eviction occurred, result inconclusive\r\n");
-    /* ── End verification ─────────────────────────────────────────── */
-
-    /* Step 2: DMB — all preceding stores complete before DMA starts */
+    /* Step 5: DMB — all preceding stores complete before DMA starts */
     DMB();
 
     /* DSB: wait for all cache maintenance to complete */
     DSB();
     xil_printf("[SMOKE] Barriers done - no flush, SCU should snoop cache\r\n");
 
-    /* Step 3+4: DMA transfer via ACP
+    /* Step 6+7: DMA transfer via ACP
      * MM2S: DMA reads from SRC via ACP — SCU snoops cache
      * S2MM: DMA writes to  DST via HP0 — SCU updates cache  */
     int status;
@@ -362,17 +356,14 @@ static int smoke_test_acp(void)
         return -1;
     }
 
-
-
     /* Wait for both channels to go idle */
     if (dma_wait_done() != 0)
         return -1;
 
-
-
     /* Step 5: Invalidate DST — DMA wrote result via ACP to DDR.
          * PS cache still holds the buf_clear() zeros for DST addresses.
-         * Invalidate so the compare reads fresh data from DDR.          */
+         * Invalidate so the compare reads fresh data from DDR.
+         * Invalidating clean lines, so it discards the 0s and reads from DDR        */
     Xil_DCacheInvalidateRange((UINTPTR)SMOKE_DST_BASE, SMOKE_BYTES);
 
     /* Step 6: Verify */
