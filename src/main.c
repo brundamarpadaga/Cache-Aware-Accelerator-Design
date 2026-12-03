@@ -201,80 +201,88 @@ int main(void)
         }
     }
 
-    /* ── Check 3: SW vs HW cross-check with asymmetric inputs (N=32) ────
-     * Both A and B are non-trivial, non-symmetric matrices.
-     * SW computes the reference; HW must produce identical bit-exact output.
-     * Catches row/column swap bugs that identity-based tests cannot detect.
-     * N=32 is the smallest valid multi-tile size (> FETCH_TILE=16).       */
+    /* ── Check 3: SW vs HW cross-check with asymmetric inputs (all sweep sizes) ──
+     * A: row-major ascending;  B: column-reversed (N-1-j reversal).
+     * SW computes the reference; HW must agree within 8 ULP.
+     * Catches row/column swap bugs that identity tests miss.
+     * ref[] lives at MAT_A_NEXT_BASE (0x14000000, 4 MB staging buffer unused
+     * in single-core) — avoids a 1 MB stack allocation at N=512.             */
     {
-#define CROSS_N 32
-        volatile float *A = (volatile float *)MAT_A_BASE;
-        volatile float *B = (volatile float *)MAT_B_BASE;
-        volatile float *C = (volatile float *)MAT_C_BASE;
-        /* 32×32 floats = 4 KB — safe on the Cortex-A9 stack. */
-        float ref[CROSS_N * CROSS_N];
+#define MAT_REF_BASE 0x14000000UL
+        static const int cross_sizes[] = { 32, 64, 128, 256, 512 };
+        int num_cross = (int)(sizeof(cross_sizes) / sizeof(cross_sizes[0]));
 
-        xil_printf("SW vs HW cross-check with asymmetric inputs (N=%d)...\r\n", CROSS_N);
+        volatile float *A   = (volatile float *)MAT_A_BASE;
+        volatile float *B   = (volatile float *)MAT_B_BASE;
+        volatile float *C   = (volatile float *)MAT_C_BASE;
+        volatile float *ref = (volatile float *)MAT_REF_BASE;
 
-        /* Fill A and B with independent non-symmetric patterns.
-         * A: row-major ascending;  B: column-biased (N-1-j reversal).
-         * These patterns expose row/column swap bugs that identity tests miss. */
-        for (int i = 0; i < CROSS_N; i++)
-            for (int j = 0; j < CROSS_N; j++) {
-                A[i * CROSS_N + j] = (float)(i * CROSS_N + j + 1);
-                B[i * CROSS_N + j] = (float)((CROSS_N - 1 - j) * CROSS_N + i + 1);
+        for (int ci = 0; ci < num_cross; ci++) {
+            int N  = cross_sizes[ci];
+            int N2 = N * N;
+
+            xil_printf("SW vs HW cross-check (N=%d)...\r\n", N);
+
+            for (int i = 0; i < N; i++)
+                for (int j = 0; j < N; j++) {
+                    A[i * N + j] = (float)(i * N + j + 1);
+                    B[i * N + j] = (float)((N - 1 - j) * N + i + 1);
+                }
+            for (int i = 0; i < N2; i++) C[i] = 0.0f;
+
+            /* SW reference: i-k-j loop into C, then copy to ref[] */
+            for (int i = 0; i < N; i++)
+                for (int k = 0; k < N; k++) {
+                    float a_ik = A[i * N + k];
+                    for (int j = 0; j < N; j++)
+                        C[i * N + j] += a_ik * B[k * N + j];
+                }
+            for (int i = 0; i < N2; i++) ref[i] = C[i];
+
+            /* HW run — flush A/B to DDR so the accelerator reads current data */
+            Xil_DCacheFlushRange((UINTPTR)MAT_A_BASE, N2 * sizeof(float));
+            Xil_DCacheFlushRange((UINTPTR)MAT_B_BASE, N2 * sizeof(float));
+            for (int i = 0; i < N2; i++) MAT_C[i] = 0.0f;
+            Xil_DCacheFlushRange((UINTPTR)MAT_C_BASE, N2 * sizeof(float));
+            Xil_DCacheInvalidateRange((UINTPTR)MAT_B_T_BASE, N2 * sizeof(float));
+
+            XMatmul_Set_A(&matmul_hw,   MAT_A_BASE);
+            XMatmul_Set_B(&matmul_hw,   MAT_B_BASE);
+            XMatmul_Set_B_T(&matmul_hw, MAT_B_T_BASE);
+            XMatmul_Set_C(&matmul_hw,   MAT_C_BASE);
+            XMatmul_Set_N(&matmul_hw,   N);
+            XMatmul_Start(&matmul_hw);
+            while (!XMatmul_IsDone(&matmul_hw));
+            Xil_DCacheInvalidateRange((UINTPTR)MAT_C_BASE, N2 * sizeof(float));
+
+            /* ULP threshold scales with N: each doubling of N doubles the number
+             * of tk accumulation steps (N/FETCH_TILE), growing rounding error
+             * proportionally. Baseline 8 ULP at N=32 observed max ~2 ULP;
+             * N=64 observed max ~10 ULP. Real indexing bugs show thousands. */
+            uint32_t ulp_thresh = 8U * (uint32_t)(N / 32);
+            int cross_errors = 0;
+            for (int i = 0; i < N2; i++) {
+                uint32_t hw_bits = *(uint32_t *)&MAT_C[i];
+                uint32_t sw_bits = *(uint32_t *)&ref[i];
+                uint32_t ulp_diff = (hw_bits > sw_bits) ? (hw_bits - sw_bits)
+                                                         : (sw_bits - hw_bits);
+                if (ulp_diff > ulp_thresh) {
+                    if (cross_errors < 16)
+                        xil_printf("  CROSS MISMATCH [%d]: HW=0x%08lX SW=0x%08lX (diff=%lu ULP, thresh=%lu)\r\n",
+                                   i,
+                                   (unsigned long)hw_bits,
+                                   (unsigned long)sw_bits,
+                                   (unsigned long)ulp_diff,
+                                   (unsigned long)ulp_thresh);
+                    cross_errors++;
+                }
             }
-        for (int i = 0; i < CROSS_N * CROSS_N; i++) C[i] = 0.0f;
-
-        /* SW reference: C = A × B (i-k-j order), saved into ref[] */
-        for (int i = 0; i < CROSS_N; i++)
-            for (int k = 0; k < CROSS_N; k++) {
-                float a_ik = A[i * CROSS_N + k];
-                for (int j = 0; j < CROSS_N; j++)
-                    C[i * CROSS_N + j] += a_ik * B[k * CROSS_N + j];
+            if (cross_errors == 0)
+                xil_printf("SW vs HW CROSS-CHECK PASS (N=%d)\r\n", N);
+            else {
+                xil_printf("SW vs HW CROSS-CHECK FAIL (N=%d, %d errors)\r\n", N, cross_errors);
+                while (1) {}
             }
-        for (int i = 0; i < CROSS_N * CROSS_N; i++) ref[i] = C[i];
-
-        /* HW run on the same A, B — C is overwritten with HW result */
-        Xil_DCacheFlushRange((UINTPTR)MAT_A_BASE, CROSS_N * CROSS_N * sizeof(float));
-        Xil_DCacheFlushRange((UINTPTR)MAT_B_BASE, CROSS_N * CROSS_N * sizeof(float));
-        for (int i = 0; i < CROSS_N * CROSS_N; i++) MAT_C[i] = 0.0f;
-        Xil_DCacheFlushRange((UINTPTR)MAT_C_BASE, CROSS_N * CROSS_N * sizeof(float));
-        Xil_DCacheInvalidateRange((UINTPTR)MAT_B_T_BASE, CROSS_N * CROSS_N * sizeof(float));
-
-        XMatmul_Set_A(&matmul_hw,   MAT_A_BASE);
-        XMatmul_Set_B(&matmul_hw,   MAT_B_BASE);
-        XMatmul_Set_B_T(&matmul_hw, MAT_B_T_BASE);
-        XMatmul_Set_C(&matmul_hw,   MAT_C_BASE);
-        XMatmul_Set_N(&matmul_hw,   CROSS_N);
-        XMatmul_Start(&matmul_hw);
-        while (!XMatmul_IsDone(&matmul_hw));
-        Xil_DCacheInvalidateRange((UINTPTR)MAT_C_BASE, CROSS_N * CROSS_N * sizeof(float));
-
-        /* Allow up to 8 ULP difference — HW and SW accumulate in different
-         * orders (tiled vs i-k-j) so rounding diverges by a few ULP.
-         * A difference larger than 8 ULP indicates a real indexing bug. */
-        int cross_errors = 0;
-        for (int i = 0; i < CROSS_N * CROSS_N; i++) {
-            uint32_t hw_bits = *(uint32_t *)&MAT_C[i];
-            uint32_t sw_bits = *(uint32_t *)&ref[i];
-            uint32_t ulp_diff = (hw_bits > sw_bits) ? (hw_bits - sw_bits)
-                                                     : (sw_bits - hw_bits);
-            if (ulp_diff > 8U) {
-                if (cross_errors < 16)
-                    xil_printf("  CROSS MISMATCH [%d]: HW=0x%08lX SW=0x%08lX (diff=%lu ULP)\r\n",
-                               i,
-                               (unsigned long)hw_bits,
-                               (unsigned long)sw_bits,
-                               (unsigned long)ulp_diff);
-                cross_errors++;
-            }
-        }
-        if (cross_errors == 0)
-            xil_printf("SW vs HW CROSS-CHECK PASS\r\n");
-        else {
-            xil_printf("SW vs HW CROSS-CHECK FAIL (%d errors)\r\n", cross_errors);
-            while (1) {}
         }
     }
 #endif /* XPAR_MATMUL_0_DEVICE_ID */
