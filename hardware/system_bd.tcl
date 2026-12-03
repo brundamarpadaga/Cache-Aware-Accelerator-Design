@@ -284,6 +284,10 @@ proc create_root_design { parentCell } {
   ] $ila_0
 
 
+  # Create instance: xlconcat_0, and set properties
+  set xlconcat_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:xlconcat:2.1 xlconcat_0 ]
+  set_property CONFIG.NUM_PORTS {2} $xlconcat_0
+
   # Create instance: matmul_0, and set properties
   set matmul_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:matmul:1.0 matmul_0 ]
 
@@ -675,7 +679,9 @@ connect_bd_intf_net -intf_net [get_bd_intf_nets axi_dma_0_M_AXI_MM2S] [get_bd_in
   connect_bd_intf_net -intf_net ps7_0_axi_periph_M01_AXI [get_bd_intf_pins matmul_0/s_axi_control] [get_bd_intf_pins ps7_0_axi_periph/M01_AXI]
 
   # Create port connections
-  connect_bd_net -net axi_dma_0_mm2s_introut [get_bd_pins axi_dma_0/mm2s_introut] [get_bd_pins processing_system7_0/IRQ_F2P]
+  connect_bd_net -net axi_dma_0_mm2s_introut [get_bd_pins axi_dma_0/mm2s_introut] [get_bd_pins xlconcat_0/In0]
+  connect_bd_net -net matmul_0_interrupt [get_bd_pins matmul_0/interrupt] [get_bd_pins xlconcat_0/In1]
+  connect_bd_net -net xlconcat_0_dout [get_bd_pins xlconcat_0/dout] [get_bd_pins processing_system7_0/IRQ_F2P]
   connect_bd_net -net const_arcache_dout [get_bd_pins const_arcache/dout] [get_bd_pins processing_system7_0/S_AXI_ACP_ARCACHE]
   connect_bd_net -net const_aruser_dout [get_bd_pins const_aruser/dout] [get_bd_pins processing_system7_0/S_AXI_ACP_ARUSER]
   connect_bd_net -net const_awcache_dout [get_bd_pins const_awcache/dout] [get_bd_pins processing_system7_0/S_AXI_ACP_AWCACHE]
