@@ -510,6 +510,56 @@ static uint64_t benchmark_matmul(uint32_t N,
 }
 #endif /* XPAR_MATMUL_0_DEVICE_ID */
 
+#if defined(XPAR_MATMUL_0_DEVICE_ID)
+/* Verify HW matmul correctness: A=1.0, B=2.0 → every C[i][j] must equal 2*N.
+ * Uses analytic expected value so no SW reference buffer is needed.
+ * Returns 1 on pass, 0 on fail. */
+static int hw_matmul_selftest(uint32_t N)
+{
+    uint32_t bytes = align_up(N * N * (uint32_t)sizeof(float));
+
+    for (uint32_t i = 0U; i < N * N; ++i) SRC[i]   = 1.0f;
+    for (uint32_t i = 0U; i < N * N; ++i) MAT_B[i] = 2.0f;
+    Xil_DCacheFlushRange((UINTPTR)SRC_BASE,   bytes);
+    Xil_DCacheFlushRange((UINTPTR)MAT_B_BASE, bytes);
+
+    for (uint32_t i = 0U; i < N * N; ++i) DST[i] = 0.0f;
+    Xil_DCacheFlushRange((UINTPTR)DST_BASE,          bytes);
+    Xil_DCacheInvalidateRange((UINTPTR)MAT_B_T_BASE, bytes);
+
+    XMatmul_Set_A(&matmul_hw,   SRC_BASE);
+    XMatmul_Set_B(&matmul_hw,   MAT_B_BASE);
+    XMatmul_Set_B_T(&matmul_hw, MAT_B_T_BASE);
+    XMatmul_Set_C(&matmul_hw,   DST_BASE);
+    XMatmul_Set_N(&matmul_hw,   N);
+    XMatmul_Start(&matmul_hw);
+    while (!XMatmul_IsDone(&matmul_hw));
+    Xil_DCacheInvalidateRange((UINTPTR)DST_BASE, bytes);
+
+    float expected = 2.0f * (float)N;
+    uint32_t bad = 0U;
+    for (uint32_t i = 0U; i < N * N; ++i) {
+        float diff = DST[i] - expected;
+        if (diff > 0.5f || diff < -0.5f) {
+            if (bad < 4U)
+                xil_printf("# SELFTEST FAIL [%lu]: got %d expected %d\r\n",
+                           (unsigned long)i,
+                           (int)DST[i], (int)expected);
+            ++bad;
+        }
+    }
+
+    if (bad == 0U)
+        xil_printf("# SELFTEST PASS N=%lu  all C[i][j]==%d\r\n",
+                   (unsigned long)N, (int)expected);
+    else
+        xil_printf("# SELFTEST FAIL N=%lu  %lu/%lu elements wrong\r\n",
+                   (unsigned long)N,
+                   (unsigned long)bad, (unsigned long)(N * N));
+    return bad == 0U;
+}
+#endif /* XPAR_MATMUL_0_DEVICE_ID (selftest) */
+
 /* ─────────────────────────────────────────────────────────────────────────────
  * PUBLIC ENTRY POINT
  * ───────────────────────────────────────────────────────────────────────────*/
@@ -536,6 +586,10 @@ void run_benchmark_sweep(void)
 {
     pmu_counts_t ps, pe;
     l2_counts_t  ls, le;
+
+#if MATMUL_MODE == MATMUL_HW
+    hw_matmul_selftest(32U);
+#endif
 
     xil_printf("\r\n");
     xil_printf("# =====================================================\r\n");
