@@ -238,6 +238,16 @@ proc create_root_design { parentCell } {
   # Create instance: axi_protocol_converter_1, and set properties
   set axi_protocol_converter_1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_protocol_converter:2.1 axi_protocol_converter_1 ]
 
+  # Create instance: axi_protocol_converter_2, and set properties (HP1 — B_T port)
+  set axi_protocol_converter_2 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_protocol_converter:2.1 axi_protocol_converter_2 ]
+
+  # Create instance: axi_intercon_hp1, and set properties (B_T dedicated path)
+  set axi_intercon_hp1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect:2.1 axi_intercon_hp1 ]
+  set_property -dict [list \
+    CONFIG.NUM_MI {1} \
+    CONFIG.NUM_SI {1} \
+  ] $axi_intercon_hp1
+
   # Create instance: const_arcache, and set properties
   set const_arcache [ create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant:1.1 const_arcache ]
   set_property -dict [list \
@@ -650,6 +660,7 @@ proc create_root_design { parentCell } {
     CONFIG.PCW_USE_M_AXI_GP0 {1} \
     CONFIG.PCW_USE_S_AXI_ACP {1} \
     CONFIG.PCW_USE_S_AXI_HP0 {1} \
+    CONFIG.PCW_USE_S_AXI_HP1 {1} \
   ] $processing_system7_0
 
 
@@ -670,6 +681,9 @@ connect_bd_intf_net -intf_net [get_bd_intf_nets axi_dma_0_M_AXI_MM2S] [get_bd_in
   connect_bd_intf_net -intf_net axi_intercon_hp0_M00_AXI [get_bd_intf_pins axi_intercon_hp0/M00_AXI] [get_bd_intf_pins axi_protocol_converter_1/S_AXI]
   connect_bd_intf_net -intf_net axi_protocol_converter_0_M_AXI [get_bd_intf_pins axi_protocol_converter_0/M_AXI] [get_bd_intf_pins processing_system7_0/S_AXI_ACP]
   connect_bd_intf_net -intf_net axi_protocol_converter_1_M_AXI [get_bd_intf_pins axi_protocol_converter_1/M_AXI] [get_bd_intf_pins processing_system7_0/S_AXI_HP0]
+  connect_bd_intf_net -intf_net matmul_0_m_axi_BT [get_bd_intf_pins matmul_0/m_axi_BT] [get_bd_intf_pins axi_intercon_hp1/S00_AXI]
+  connect_bd_intf_net -intf_net axi_intercon_hp1_M00_AXI [get_bd_intf_pins axi_intercon_hp1/M00_AXI] [get_bd_intf_pins axi_protocol_converter_2/S_AXI]
+  connect_bd_intf_net -intf_net axi_protocol_converter_2_M_AXI [get_bd_intf_pins axi_protocol_converter_2/M_AXI] [get_bd_intf_pins processing_system7_0/S_AXI_HP1]
   connect_bd_intf_net -intf_net matmul_0_m_axi_ACP [get_bd_intf_pins axi_intercon_acp/S01_AXI] [get_bd_intf_pins matmul_0/m_axi_ACP]
   connect_bd_intf_net -intf_net matmul_0_m_axi_HP0 [get_bd_intf_pins axi_intercon_hp0/S01_AXI] [get_bd_intf_pins matmul_0/m_axi_HP0]
   connect_bd_intf_net -intf_net processing_system7_0_DDR [get_bd_intf_ports DDR] [get_bd_intf_pins processing_system7_0/DDR]
@@ -686,9 +700,9 @@ connect_bd_intf_net -intf_net [get_bd_intf_nets axi_dma_0_M_AXI_MM2S] [get_bd_in
   connect_bd_net -net const_aruser_dout [get_bd_pins const_aruser/dout] [get_bd_pins processing_system7_0/S_AXI_ACP_ARUSER]
   connect_bd_net -net const_awcache_dout [get_bd_pins const_awcache/dout] [get_bd_pins processing_system7_0/S_AXI_ACP_AWCACHE]
   connect_bd_net -net const_awuser_dout [get_bd_pins const_awuser/dout] [get_bd_pins processing_system7_0/S_AXI_ACP_AWUSER]
-  connect_bd_net -net processing_system7_0_FCLK_CLK0 [get_bd_pins axi_dma_0/m_axi_mm2s_aclk] [get_bd_pins axi_dma_0/m_axi_s2mm_aclk] [get_bd_pins axi_dma_0/s_axi_lite_aclk] [get_bd_pins axi_intercon_acp/ACLK] [get_bd_pins axi_intercon_acp/M00_ACLK] [get_bd_pins axi_intercon_acp/S00_ACLK] [get_bd_pins axi_intercon_acp/S01_ACLK] [get_bd_pins axi_intercon_hp0/ACLK] [get_bd_pins axi_intercon_hp0/M00_ACLK] [get_bd_pins axi_intercon_hp0/S00_ACLK] [get_bd_pins axi_intercon_hp0/S01_ACLK] [get_bd_pins axi_protocol_converter_0/aclk] [get_bd_pins axi_protocol_converter_1/aclk] [get_bd_pins ila_0/clk] [get_bd_pins matmul_0/ap_clk] [get_bd_pins processing_system7_0/FCLK_CLK0] [get_bd_pins processing_system7_0/M_AXI_GP0_ACLK] [get_bd_pins processing_system7_0/S_AXI_ACP_ACLK] [get_bd_pins processing_system7_0/S_AXI_HP0_ACLK] [get_bd_pins ps7_0_axi_periph/ACLK] [get_bd_pins ps7_0_axi_periph/M00_ACLK] [get_bd_pins ps7_0_axi_periph/M01_ACLK] [get_bd_pins ps7_0_axi_periph/S00_ACLK] [get_bd_pins rst_ps7_0_50M/slowest_sync_clk]
+  connect_bd_net -net processing_system7_0_FCLK_CLK0 [get_bd_pins axi_dma_0/m_axi_mm2s_aclk] [get_bd_pins axi_dma_0/m_axi_s2mm_aclk] [get_bd_pins axi_dma_0/s_axi_lite_aclk] [get_bd_pins axi_intercon_acp/ACLK] [get_bd_pins axi_intercon_acp/M00_ACLK] [get_bd_pins axi_intercon_acp/S00_ACLK] [get_bd_pins axi_intercon_acp/S01_ACLK] [get_bd_pins axi_intercon_hp0/ACLK] [get_bd_pins axi_intercon_hp0/M00_ACLK] [get_bd_pins axi_intercon_hp0/S00_ACLK] [get_bd_pins axi_intercon_hp0/S01_ACLK] [get_bd_pins axi_intercon_hp1/ACLK] [get_bd_pins axi_intercon_hp1/M00_ACLK] [get_bd_pins axi_intercon_hp1/S00_ACLK] [get_bd_pins axi_protocol_converter_0/aclk] [get_bd_pins axi_protocol_converter_1/aclk] [get_bd_pins axi_protocol_converter_2/aclk] [get_bd_pins ila_0/clk] [get_bd_pins matmul_0/ap_clk] [get_bd_pins processing_system7_0/FCLK_CLK0] [get_bd_pins processing_system7_0/M_AXI_GP0_ACLK] [get_bd_pins processing_system7_0/S_AXI_ACP_ACLK] [get_bd_pins processing_system7_0/S_AXI_HP0_ACLK] [get_bd_pins processing_system7_0/S_AXI_HP1_ACLK] [get_bd_pins ps7_0_axi_periph/ACLK] [get_bd_pins ps7_0_axi_periph/M00_ACLK] [get_bd_pins ps7_0_axi_periph/M01_ACLK] [get_bd_pins ps7_0_axi_periph/S00_ACLK] [get_bd_pins rst_ps7_0_50M/slowest_sync_clk]
   connect_bd_net -net processing_system7_0_FCLK_RESET0_N [get_bd_pins processing_system7_0/FCLK_RESET0_N] [get_bd_pins rst_ps7_0_50M/ext_reset_in]
-  connect_bd_net -net rst_ps7_0_50M_peripheral_aresetn [get_bd_pins axi_dma_0/axi_resetn] [get_bd_pins axi_intercon_acp/ARESETN] [get_bd_pins axi_intercon_acp/M00_ARESETN] [get_bd_pins axi_intercon_acp/S00_ARESETN] [get_bd_pins axi_intercon_acp/S01_ARESETN] [get_bd_pins axi_intercon_hp0/ARESETN] [get_bd_pins axi_intercon_hp0/M00_ARESETN] [get_bd_pins axi_intercon_hp0/S00_ARESETN] [get_bd_pins axi_intercon_hp0/S01_ARESETN] [get_bd_pins axi_protocol_converter_0/aresetn] [get_bd_pins axi_protocol_converter_1/aresetn] [get_bd_pins matmul_0/ap_rst_n] [get_bd_pins ps7_0_axi_periph/ARESETN] [get_bd_pins ps7_0_axi_periph/M00_ARESETN] [get_bd_pins ps7_0_axi_periph/M01_ARESETN] [get_bd_pins ps7_0_axi_periph/S00_ARESETN] [get_bd_pins rst_ps7_0_50M/peripheral_aresetn]
+  connect_bd_net -net rst_ps7_0_50M_peripheral_aresetn [get_bd_pins axi_dma_0/axi_resetn] [get_bd_pins axi_intercon_acp/ARESETN] [get_bd_pins axi_intercon_acp/M00_ARESETN] [get_bd_pins axi_intercon_acp/S00_ARESETN] [get_bd_pins axi_intercon_acp/S01_ARESETN] [get_bd_pins axi_intercon_hp0/ARESETN] [get_bd_pins axi_intercon_hp0/M00_ARESETN] [get_bd_pins axi_intercon_hp0/S00_ARESETN] [get_bd_pins axi_intercon_hp0/S01_ARESETN] [get_bd_pins axi_intercon_hp1/ARESETN] [get_bd_pins axi_intercon_hp1/M00_ARESETN] [get_bd_pins axi_intercon_hp1/S00_ARESETN] [get_bd_pins axi_protocol_converter_0/aresetn] [get_bd_pins axi_protocol_converter_1/aresetn] [get_bd_pins axi_protocol_converter_2/aresetn] [get_bd_pins matmul_0/ap_rst_n] [get_bd_pins ps7_0_axi_periph/ARESETN] [get_bd_pins ps7_0_axi_periph/M00_ARESETN] [get_bd_pins ps7_0_axi_periph/M01_ARESETN] [get_bd_pins ps7_0_axi_periph/S00_ARESETN] [get_bd_pins rst_ps7_0_50M/peripheral_aresetn]
 
   # Create address segments
   assign_bd_address -offset 0x00000000 -range 0x40000000 -target_address_space [get_bd_addr_spaces axi_dma_0/Data_MM2S] [get_bd_addr_segs processing_system7_0/S_AXI_ACP/ACP_DDR_LOWOCM] -force
@@ -696,6 +710,7 @@ connect_bd_intf_net -intf_net [get_bd_intf_nets axi_dma_0_M_AXI_MM2S] [get_bd_in
   assign_bd_address -offset 0x00000000 -range 0x40000000 -target_address_space [get_bd_addr_spaces matmul_0/Data_m_axi_ACP] [get_bd_addr_segs processing_system7_0/S_AXI_ACP/ACP_DDR_LOWOCM] -force
   assign_bd_address -offset 0xFC000000 -range 0x01000000 -target_address_space [get_bd_addr_spaces matmul_0/Data_m_axi_ACP] [get_bd_addr_segs processing_system7_0/S_AXI_ACP/ACP_QSPI_LINEAR] -force
   assign_bd_address -offset 0x00000000 -range 0x40000000 -target_address_space [get_bd_addr_spaces matmul_0/Data_m_axi_HP0] [get_bd_addr_segs processing_system7_0/S_AXI_HP0/HP0_DDR_LOWOCM] -force
+  assign_bd_address -offset 0x00000000 -range 0x40000000 -target_address_space [get_bd_addr_spaces matmul_0/Data_m_axi_BT] [get_bd_addr_segs processing_system7_0/S_AXI_HP1/HP1_DDR_LOWOCM] -force
   assign_bd_address -offset 0x40400000 -range 0x00010000 -target_address_space [get_bd_addr_spaces processing_system7_0/Data] [get_bd_addr_segs axi_dma_0/S_AXI_LITE/Reg] -force
   assign_bd_address -offset 0x40000000 -range 0x00010000 -target_address_space [get_bd_addr_spaces processing_system7_0/Data] [get_bd_addr_segs matmul_0/s_axi_control/Reg] -force
 
